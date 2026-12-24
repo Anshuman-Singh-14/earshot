@@ -28,7 +28,9 @@ def streams(monkeypatch):
         def close(self):
             self.on = False
 
-    fake = SimpleNamespace(InputStream=InputStream, CallbackStop=CallbackStop)
+    fake = SimpleNamespace(
+        InputStream=InputStream, CallbackStop=CallbackStop, WasapiSettings=SimpleNamespace
+    )
     monkeypatch.setitem(sys.modules, "sounddevice", fake)
     return opened
 
@@ -50,6 +52,16 @@ def test_records_only_between_start_and_stop(streams):
     assert not streams[0].on
     assert (len(recorded), recorded[0], recorded[-1]) == (2 * RATE, np.float32(0.1), np.float32(0.2))
     assert len(mic.stop()) == 0  # nothing is kept
+
+
+def test_another_microphone_can_be_used(streams):
+    mic = Microphone()
+    mic.start()
+    mic.start("Headset, Windows WASAPI")
+
+    assert [s.settings["device"] for s in streams] == [None, "Headset, Windows WASAPI"]
+    assert streams[0].settings["extra_settings"] is None
+    assert streams[1].settings["extra_settings"].auto_convert
 
 
 def test_a_forgotten_recording_ends_by_itself(streams):

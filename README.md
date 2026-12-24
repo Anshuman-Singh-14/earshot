@@ -16,6 +16,8 @@ input("Speak, then press Enter. ")
 print(ears.transcribe(mic.stop()).text)
 ```
 
+- `mic.start("Headset, Windows WASAPI")` records from another microphone. Use a name from
+  `sounddevice.query_devices()`.
 - It understands English only, and runs on the processor, so no graphics card is needed.
 - A recording is kept in memory until `stop()`, and ends by itself after a minute.
 - An interrupted download continues where it stopped, and every file is checked.

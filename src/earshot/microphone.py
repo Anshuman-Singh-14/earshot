@@ -1,4 +1,4 @@
-"""Records from the default microphone, only between start() and stop()."""
+"""Records from a microphone, only between start() and stop()."""
 
 import numpy as np
 
@@ -11,7 +11,8 @@ class Microphone:
         self._stream = None
         self._pieces: list[np.ndarray] = []
 
-    def start(self) -> None:
+    def start(self, device: str | None = None) -> None:
+        """device is a name that sounddevice knows. None means the default microphone."""
         # Imported here because it needs an audio library that servers don't have.
         import sounddevice
 
@@ -25,8 +26,17 @@ class Microphone:
             if left <= 0:
                 raise sounddevice.CallbackStop  # turns the microphone off
 
+        extra = None
+        if device and device.endswith("Windows WASAPI"):
+            # This system refuses our sample rate unless Windows may convert it.
+            extra = sounddevice.WasapiSettings(auto_convert=True)
         self._stream = sounddevice.InputStream(
-            samplerate=RATE, channels=1, dtype="float32", callback=on_sound
+            samplerate=RATE,
+            channels=1,
+            dtype="float32",
+            callback=on_sound,
+            device=device,
+            extra_settings=extra,
         )
         self._stream.start()
 
