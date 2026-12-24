@@ -4,14 +4,20 @@ build-backend = "hatchling.build"
 
 [project]
 name = "earshot"
-version = "0.0.1"
-description = "Voice input interface, with a fake listener that emits typed text"
+version = "0.1.0"
+description = "Records speech and turns it into text on your own computer"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Anshuman Singh" }]
-dependencies = ["pydantic>=2.14,<3"]
+dependencies = [
+    "pydantic>=2.14,<3",
+    "numpy>=2",
+    "onnx-asr>=0.13,<1",
+    "onnxruntime>=1.32,<2",
+    "sounddevice>=0.5.6,<1",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=9,<10"]
