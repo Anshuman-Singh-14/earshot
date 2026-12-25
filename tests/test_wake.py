@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from earshot import HandsFree, WakeWord
+from earshot import HandsFree, Sentence, WakeWord
 from earshot.microphone import RATE
 
 PIECE = RATE // 10
@@ -98,3 +98,21 @@ def test_a_command_cannot_go_on_for_ever():
 def test_waits_for_the_wake_word_again_afterwards():
     wake = np.ones(PIECE, dtype="float32")
     assert len(listen(talk(1), quiet(2), wake, talk(1), quiet(2))) == 2
+
+
+def test_a_sentence_can_wait_as_long_as_it_takes():
+    sentence = Sentence(background=0.0005)
+    assert not any(sentence.hear(piece) for piece in pieces(quiet(30)))
+    assert not sentence.begun and sentence.sound is None
+
+    said = [sentence.hear(piece) for piece in pieces(np.concatenate([talk(1), quiet(1.4)]))]
+    assert said.count(True) >= 1 and said.index(True) == pytest.approx(22, abs=1)
+    assert len(sentence.sound) / RATE < 3.6  # the long silence before it is gone
+
+
+def test_a_sentence_ends_when_the_room_has_become_louder():
+    sound = np.concatenate([quiet(2), talk(2), quiet(3)])
+    sound += np.random.default_rng(2).normal(0, 0.03, len(sound)).astype("float32")
+    sentence = Sentence(background=0.0005)
+    ended = [sentence.hear(piece) for piece in pieces(sound)].index(True) / 10
+    assert ended == pytest.approx(5.2, abs=0.3)

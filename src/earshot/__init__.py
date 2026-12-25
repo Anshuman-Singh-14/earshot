@@ -6,7 +6,7 @@ from earshot.microphone import Microphone, open_microphone
 from earshot.model import DownloadDamaged, download, is_ready
 from earshot.models import Utterance
 from earshot.transcriber import Transcriber
-from earshot.wake import HandsFree, WakeWord
+from earshot.wake import HandsFree, Sentence, WakeWord
 
 __all__ = [
     "DownloadDamaged",
@@ -14,6 +14,7 @@ __all__ = [
     "HandsFree",
     "Listener",
     "Microphone",
+    "Sentence",
     "Transcriber",
     "Utterance",
     "WakeWord",

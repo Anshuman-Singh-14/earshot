@@ -98,6 +98,46 @@ class WakeWord:
                 self._spotter.reset_stream(stream)
 
 
+class Sentence:
+    """Collects sound until the user has finished speaking.
+
+    background is how loud the room is. Without start_within, it waits for speech forever.
+    """
+
+    def __init__(self, background: float, start_within: float | None = None) -> None:
+        self._background, self._start_within = background, start_within
+        self._all = np.zeros(0, dtype="float32")
+        self.begun = False
+
+    def hear(self, sound: np.ndarray) -> bool:
+        """Give it the next piece of sound. True when the sentence is over."""
+        self._all = np.concatenate([self._all, sound])
+        seconds = len(self._all) / RATE
+        loudness = _loudness(self._all)
+        if not len(loudness):
+            return False
+        # The room may have become louder since. Its noise is what's left between the words, but in
+        # speech without pauses that is speech too, so it can't count as more than a fifth.
+        noise = min(np.percentile(loudness, 10), 0.2 * loudness.max())
+        is_speech = loudness > max(
+            2 * self._background, 2 * noise, 0.1 * loudness.max(), 0.001
+        )
+        per_part = PART / RATE
+        self.begun = is_speech.sum() * per_part >= SPOKEN
+        if self.begun:
+            quiet_for = np.argmax(is_speech[::-1]) * per_part
+            return quiet_for >= SILENCE or seconds >= LONGEST
+        if self._start_within is None:
+            self._all = self._all[-RATE:]  # the first word may just be beginning
+            return False
+        return seconds >= self._start_within
+
+    @property
+    def sound(self) -> np.ndarray | None:
+        """The recording, or None if nothing was said."""
+        return self._all if self.begun else None
+
+
 class HandsFree:
     """Turns a steady flow of sound into the commands that follow the wake word.
 
@@ -113,14 +153,13 @@ class HandsFree:
     ) -> None:
         self._wake_word, self._on_wake, self._on_command = wake_word, on_wake, on_command
         self._recent: deque[np.ndarray] = deque()  # the last few seconds, before the wake word
-        self._command: list[np.ndarray] | None = None  # None while waiting for it
-        self._background = 0.0
+        self._command: Sentence | None = None  # None while waiting for the wake word
+        self.background = 0.0  # how loud the room is
 
     def hear(self, sound: np.ndarray) -> None:
         """Give it the next piece of sound, about a tenth of a second."""
         if self._command is not None:
-            self._command.append(sound)
-            self._finish_if_done()
+            self._go_on(sound)
             return
         self._recent.append(sound)
         while sum(map(len, self._recent)) > START_WITHIN * RATE:
@@ -131,28 +170,15 @@ class HandsFree:
         recent = np.concatenate(self._recent)
         self._recent.clear()
         # The quiet moments between words tell how loud the room is.
-        self._background = float(np.percentile(_loudness(recent), 20))
-        self._command = [self._wake_word.after_phrase(recent)]
+        self.background = float(np.percentile(_loudness(recent), 20))
+        self._command = Sentence(self.background, START_WITHIN)
         self._on_wake()
+        self._go_on(self._wake_word.after_phrase(recent))
 
-    def _finish_if_done(self) -> None:
-        sound = np.concatenate(self._command)
-        seconds = len(sound) / RATE
-        loudness = _loudness(sound)
-        if not len(loudness):
-            return
-        is_speech = loudness > max(2 * self._background, 0.1 * loudness.max(), 0.001)
-        per_part = PART / RATE
-        spoken = is_speech.sum() * per_part >= SPOKEN
-        quiet_for = (np.argmax(is_speech[::-1]) if is_speech.any() else len(is_speech)) * per_part
-        if spoken and (quiet_for >= SILENCE or seconds >= LONGEST):
-            self._end(sound)
-        elif not spoken and seconds >= START_WITHIN:
-            self._end(None)
-
-    def _end(self, sound: np.ndarray | None) -> None:
-        self._command = None
-        self._on_command(sound)
+    def _go_on(self, sound: np.ndarray) -> None:
+        if self._command.hear(sound):
+            command, self._command = self._command.sound, None
+            self._on_command(command)
 
 
 PART = RATE // 20  # loudness is measured for each twentieth of a second

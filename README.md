@@ -37,6 +37,7 @@ stream.close()
   several spellings for unusual names.
 - `learn(recordings)` finds the spellings from a few recordings of the phrase, and so adapts to a
   voice. It doesn't train the model.
+- `Sentence` collects one sentence without a wake word, and tells you when the user has finished.
 - It takes about 6% of one processor core. In a real app, call `hear` from your own thread.
 - `mic.start("Headset, Windows WASAPI")` records from another microphone. Use a name from
   `sounddevice.query_devices()`.
