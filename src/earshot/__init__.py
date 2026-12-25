@@ -1,5 +1,6 @@
 """Voice input: record speech and turn it into text, without sending it anywhere."""
 
+from earshot.learn import learn
 from earshot.listeners import FakeListener, Listener
 from earshot.microphone import Microphone, open_microphone
 from earshot.model import DownloadDamaged, download, is_ready
@@ -18,5 +19,6 @@ __all__ = [
     "WakeWord",
     "download",
     "is_ready",
+    "learn",
     "open_microphone",
 ]

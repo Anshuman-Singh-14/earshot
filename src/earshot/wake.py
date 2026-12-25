@@ -1,7 +1,7 @@
 """Waits for a wake word, then records what is said after it. All on this computer."""
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,6 +26,11 @@ SPOKEN = 0.3  # seconds of sound that count as speech, and not as a click
 LONGEST = 20.0
 
 
+def model_files(model: Path) -> dict:
+    files = {name: str(model / f"{name}.onnx") for name in ("encoder", "decoder", "joiner")}
+    return files | {"tokens": str(model / "tokens.txt"), "num_threads": 1}
+
+
 class WakeWord:
     """Recognises one phrase.
 
@@ -38,17 +43,15 @@ class WakeWord:
 
         with TemporaryDirectory() as folder:  # it only takes the phrases as a file
             phrases = Path(folder) / "phrases.txt"
-            phrases.write_text("\n".join(f"{s} @WAKE" for s in spellings), encoding="utf-8")
+            lines = [f"{spelling} @{number}" for number, spelling in enumerate(spellings)]
+            phrases.write_text("\n".join(lines), encoding="utf-8")
             self._spotter = sherpa_onnx.KeywordSpotter(
-                tokens=str(model / "tokens.txt"),
-                encoder=str(model / "encoder.onnx"),
-                decoder=str(model / "decoder.onnx"),
-                joiner=str(model / "joiner.onnx"),
+                **model_files(model),
                 keywords_file=str(phrases),
                 keywords_score=SCORE,
                 keywords_threshold=THRESHOLD,
-                num_threads=1,
             )
+        self._spellings = spellings
         self._stream = self._spotter.create_stream()
 
     def hear(self, sound: np.ndarray) -> bool:
@@ -57,6 +60,17 @@ class WakeWord:
         if heard:
             self._stream = self._spotter.create_stream()
         return heard
+
+    def is_in(self, sound: np.ndarray) -> bool:
+        """Whether the phrase is somewhere in a recording."""
+        return bool(self.spellings_in(sound))
+
+    def spellings_in(self, sound: np.ndarray) -> set[str]:
+        """The spellings that were heard in a recording."""
+        quiet = np.zeros(RATE, dtype="float32")
+        whole = np.concatenate([quiet[: RATE // 2], sound, quiet]).astype("float32")
+        stream = self._spotter.create_stream()
+        return {self._spellings[int(result.keyword)] for result in self._results(stream, whole)}
 
     def after_phrase(self, sound: np.ndarray) -> np.ndarray:
         """The part of a recording after the phrase."""
@@ -70,14 +84,18 @@ class WakeWord:
 
     def _end_of_phrase(self, stream, sound: np.ndarray) -> float | None:
         """When the phrase ended, in seconds. None if it isn't there."""
+        result = next(self._results(stream, sound), None)
+        return result.timestamps[-1] if result else None
+
+    def _results(self, stream, sound: np.ndarray) -> Iterator:
         stream.accept_waveform(RATE, sound)
         while self._spotter.is_ready(stream):
             self._spotter.decode_stream(stream)
             # The usual get_result() leaves out the times, and it can only be read once.
             result = self._spotter.keyword_spotter.get_result(stream)
             if result.keyword:
-                return result.timestamps[-1]
-        return None
+                yield result
+                self._spotter.reset_stream(stream)
 
 
 class HandsFree:
