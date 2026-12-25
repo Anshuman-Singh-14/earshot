@@ -1,0 +1,145 @@
+"""Waits for a wake word, then records what is said after it. All on this computer."""
+
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from earshot.microphone import RATE
+
+MODEL = Path(__file__).parent / "wake_model"
+
+# How easily it wakes up. Measured with computer voices: these heard the most without
+# waking up for other words.
+SCORE, THRESHOLD = 3.0, 0.05
+
+# Seconds to look back for the wake word. Longer could include a silence of more than a second,
+# which restarts the model's clock.
+PHRASE = 2
+USUAL_DELAY = 0.5  # seconds between the end of the phrase and noticing it
+AFTER_WORD = 0.15  # seconds until the last sound of the wake word has faded
+START_WITHIN = 5.0  # seconds to begin speaking
+SILENCE = 1.3  # seconds of quiet that mean the user has finished
+SPOKEN = 0.3  # seconds of sound that count as speech, and not as a click
+LONGEST = 20.0
+
+
+class WakeWord:
+    """Recognises one phrase.
+
+    A spelling is the phrase in pieces from wake_model/tokens.txt, like "▁HE Y ▁S I RI". Give
+    several for a name the model may hear in different ways.
+    """
+
+    def __init__(self, spellings: list[str], model: Path = MODEL) -> None:
+        import sherpa_onnx
+
+        with TemporaryDirectory() as folder:  # it only takes the phrases as a file
+            phrases = Path(folder) / "phrases.txt"
+            phrases.write_text("\n".join(f"{s} @WAKE" for s in spellings), encoding="utf-8")
+            self._spotter = sherpa_onnx.KeywordSpotter(
+                tokens=str(model / "tokens.txt"),
+                encoder=str(model / "encoder.onnx"),
+                decoder=str(model / "decoder.onnx"),
+                joiner=str(model / "joiner.onnx"),
+                keywords_file=str(phrases),
+                keywords_score=SCORE,
+                keywords_threshold=THRESHOLD,
+                num_threads=1,
+            )
+        self._stream = self._spotter.create_stream()
+
+    def hear(self, sound: np.ndarray) -> bool:
+        """Give it the next piece of sound. True when it has just heard the phrase."""
+        heard = self._end_of_phrase(self._stream, sound) is not None
+        if heard:
+            self._stream = self._spotter.create_stream()
+        return heard
+
+    def after_phrase(self, sound: np.ndarray) -> np.ndarray:
+        """The part of a recording after the phrase."""
+        # Only a fresh stream and a short piece tell the right time.
+        sound = sound[-PHRASE * RATE :]
+        padding = np.zeros(RATE, dtype="float32")  # it needs a little more before it decides
+        end = self._end_of_phrase(self._spotter.create_stream(), np.concatenate([sound, padding]))
+        if end is None:
+            end = len(sound) / RATE - USUAL_DELAY
+        return sound[int((end + AFTER_WORD) * RATE) :]
+
+    def _end_of_phrase(self, stream, sound: np.ndarray) -> float | None:
+        """When the phrase ended, in seconds. None if it isn't there."""
+        stream.accept_waveform(RATE, sound)
+        while self._spotter.is_ready(stream):
+            self._spotter.decode_stream(stream)
+            # The usual get_result() leaves out the times, and it can only be read once.
+            result = self._spotter.keyword_spotter.get_result(stream)
+            if result.keyword:
+                return result.timestamps[-1]
+        return None
+
+
+class HandsFree:
+    """Turns a steady flow of sound into the commands that follow the wake word.
+
+    on_wake is called when the phrase is heard. on_command gets the recording afterwards, or None
+    if nothing was said.
+    """
+
+    def __init__(
+        self,
+        wake_word: WakeWord,
+        on_wake: Callable[[], None],
+        on_command: Callable[[np.ndarray | None], None],
+    ) -> None:
+        self._wake_word, self._on_wake, self._on_command = wake_word, on_wake, on_command
+        self._recent: deque[np.ndarray] = deque()  # the last few seconds, before the wake word
+        self._command: list[np.ndarray] | None = None  # None while waiting for it
+        self._background = 0.0
+
+    def hear(self, sound: np.ndarray) -> None:
+        """Give it the next piece of sound, about a tenth of a second."""
+        if self._command is not None:
+            self._command.append(sound)
+            self._finish_if_done()
+            return
+        self._recent.append(sound)
+        while sum(map(len, self._recent)) > START_WITHIN * RATE:
+            self._recent.popleft()
+        if not self._wake_word.hear(sound):
+            return
+        # It is noticed a little late, so the command may have begun already.
+        recent = np.concatenate(self._recent)
+        self._recent.clear()
+        # The quiet moments between words tell how loud the room is.
+        self._background = float(np.percentile(_loudness(recent), 20))
+        self._command = [self._wake_word.after_phrase(recent)]
+        self._on_wake()
+
+    def _finish_if_done(self) -> None:
+        sound = np.concatenate(self._command)
+        seconds = len(sound) / RATE
+        loudness = _loudness(sound)
+        if not len(loudness):
+            return
+        is_speech = loudness > max(2 * self._background, 0.1 * loudness.max(), 0.001)
+        per_part = PART / RATE
+        spoken = is_speech.sum() * per_part >= SPOKEN
+        quiet_for = (np.argmax(is_speech[::-1]) if is_speech.any() else len(is_speech)) * per_part
+        if spoken and (quiet_for >= SILENCE or seconds >= LONGEST):
+            self._end(sound)
+        elif not spoken and seconds >= START_WITHIN:
+            self._end(None)
+
+    def _end(self, sound: np.ndarray | None) -> None:
+        self._command = None
+        self._on_command(sound)
+
+
+PART = RATE // 20  # loudness is measured for each twentieth of a second
+
+
+def _loudness(sound: np.ndarray) -> np.ndarray:
+    parts = sound[: len(sound) // PART * PART].reshape(-1, PART)
+    return np.sqrt((parts**2).mean(axis=1))

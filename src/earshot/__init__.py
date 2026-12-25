@@ -1,18 +1,22 @@
 """Voice input: record speech and turn it into text, without sending it anywhere."""
 
 from earshot.listeners import FakeListener, Listener
-from earshot.microphone import Microphone
+from earshot.microphone import Microphone, open_microphone
 from earshot.model import DownloadDamaged, download, is_ready
 from earshot.models import Utterance
 from earshot.transcriber import Transcriber
+from earshot.wake import HandsFree, WakeWord
 
 __all__ = [
     "DownloadDamaged",
     "FakeListener",
+    "HandsFree",
     "Listener",
     "Microphone",
     "Transcriber",
     "Utterance",
+    "WakeWord",
     "download",
     "is_ready",
+    "open_microphone",
 ]

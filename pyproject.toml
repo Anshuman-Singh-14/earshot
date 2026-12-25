@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "earshot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Records speech and turns it into text on your own computer"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,6 +16,7 @@ dependencies = [
     "numpy>=2",
     "onnx-asr>=0.13,<1",
     "onnxruntime>=1.32,<2",
+    "sherpa-onnx>=2.0.4,<3",
     "sounddevice>=0.5.6,<1",
 ]
 
